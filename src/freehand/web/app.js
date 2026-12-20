@@ -4444,7 +4444,27 @@ async function send(mode = "steer") {
   view.sending = true;
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
-  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
+  let sentKey = draftKey();
+  const giveBack = () => {
+    // While the request was pending, the user may have switched conversations or started another draft.
+    const current = sentKey === draftKey();
+    const newer = current ? input.value : drafts[sentKey];
+    const restored = [text, newer].filter(Boolean).join("\n\n");
+    // Pending attachment reads still hold the newer draft's arrays.
+    if (current) {
+      input.value = restored;
+      view.images.unshift(...images);
+      view.files.unshift(...files);
+      drawThumbs();
+      grow();
+    } else {
+      if (restored) { drafts[sentKey] = restored; draftsTouched.add(sentKey); }
+      if (images.length) (draftImages[sentKey] ??= []).unshift(...images);
+      if (files.length) (draftFiles[sentKey] ??= []).unshift(...files);
+      if (view.overview) drawSessions();
+    }
+    saveDrafts();
+  };
   input.value = "";
   view.images = [];
   view.files = [];
@@ -4452,6 +4472,7 @@ async function send(mode = "steer") {
   grow();
   try {
     if (!(await ensureSession())) { giveBack(); return; }
+    sentKey = draftKey();                             // a new draft now has a session id
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };

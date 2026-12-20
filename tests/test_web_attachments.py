@@ -115,6 +115,41 @@ def test_failed_send_restores_the_card_and_draft(attachments):
     assert 'Offline test' in page.eval("$('notice').textContent")
 
 
+@pytest.mark.parametrize("switch", [False, True])
+def test_delayed_failed_send_preserves_new_drafts_and_attachments(attachments, switch):
+    page, _ = attachments
+    drop(page)
+    page.eval("""
+        setInput('First message'); grow();
+        window.originalApi = api;
+        api = (path, body) => path.endsWith('/message')
+          ? new Promise((resolve, reject) => { window.failSend = reject; }) : originalApi(path, body);
+        void send();
+    """)
+    page.wait_for("typeof failSend === 'function'")
+    origin = page.eval("view.session")
+    if switch:
+        page.eval("keepDraft(); view.session = 'other'; bringDraft()")
+    page.eval("setInput('New draft'); grow()")
+    drop(page, "new.xls")
+    page.eval("failSend(Error('Offline test'))")
+    page.wait_for("!view.sending")
+    text = "New draft" if switch else "First message\n\nNew draft"
+    names = ["new.xls"] if switch else [NAME, "new.xls"]
+    assert page.eval("input.value") == text
+    assert page.eval("view.files.map(f => f.name)") == names
+    page.eval("window.freehandStorage?.flush()")
+    page.call("Page.reload")
+    page.wait_for("typeof failSend === 'undefined' && typeof view !== 'undefined' && Boolean(view.overview)")
+    stored = page.eval("drafts")
+    files = page.eval("draftFiles")
+    if switch:
+        assert stored["other"] == text
+        assert [f["name"] for f in files["other"]] == names
+    assert stored[origin] == ("First message" if switch else text)
+    assert [f["name"] for f in files[origin]] == ([NAME] if switch else names)
+
+
 def test_cards_and_brand_copy_survive_reload_and_fit_small_windows(attachments):
     page, _ = attachments
     page.eval("window.makePreview = async () => { const canvas = document.createElement('canvas'); "
